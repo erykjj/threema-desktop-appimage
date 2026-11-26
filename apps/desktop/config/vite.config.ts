@@ -222,6 +222,7 @@ function determineUrls(
                 limitations: 'hidden',
                 forgotPassword: 'hidden',
                 resetProfile: 'hidden',
+                secretPortal: 'hidden',
                 presetOppfUrl,
                 support: 'hidden',
             };
@@ -239,6 +240,7 @@ function determineUrls(
         limitations: {full: 'https://threema.ch/faq/md_limit'},
         forgotPassword: {full: 'https://threema.ch/faq/md_password'},
         resetProfile: {full: 'https://threema.ch/faq/md_reset'},
+        secretPortal: {full: 'https://threema.ch/faq/md-linux-storepass'},
         presetOppfUrl: undefined,
         support,
     };
@@ -643,7 +645,7 @@ export default function defineConfig(viteEnv: ViteConfigEnv): UserConfig {
             target:
                 // Highest bar is currently: FinalizationRegistry
                 // https://caniuse.com/mdn-javascript_builtins_finalizationregistry
-                ['chrome110', 'node22'],
+                ['chrome110', 'node24'],
             outDir: `../build/${env.target}/${env.entry}`,
             emptyOutDir: true,
             assetsDir: '',
