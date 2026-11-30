@@ -48,11 +48,12 @@ jobs:
       - name: Install Threema Flatpak
         run: |
           flatpak uninstall --user -y ch.threema.threema-desktop || true
-          flatpak install --user -y --from https://releases.threema.ch/flatpak/threema-desktop/ch.threema.threema-desktop.flatpakref
+          flatpak install --user -y --noninteractive flathub ch.threema.threema-desktop
 
       - name: Prepare AppDir
         run: |
           FLATPAK_DIR=$(flatpak info --show-location ch.threema.threema-desktop)
+          ls -la "$FLATPAK_DIR/files" "$FLATPAK_DIR/export/share"
           mkdir -p AppDir/usr
           cp -r "$FLATPAK_DIR/files/main" AppDir/usr/
           cp -r "$FLATPAK_DIR/files/lib" AppDir/usr/
