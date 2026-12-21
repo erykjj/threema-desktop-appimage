@@ -5,6 +5,10 @@ on:
   schedule:
     - cron: '0 12 */4 * *'  # At 12:00 UTC every 4th day
 
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   convert:
     runs-on: ubuntu-latest
@@ -64,7 +68,7 @@ jobs:
           cp AppDir/usr/share/applications/ch.threema.threema-desktop.desktop AppDir/
           cp AppDir/usr/share/icons/hicolor/512x512/apps/ch.threema.threema-desktop.png AppDir/threema-desktop.png
           sed -i 's|^Icon=.*|Icon=threema-desktop|' AppDir/*.desktop
-          sed -i 's|Exec=.*|Exec=threema-desktop|' AppDir/*.desktop
+          sed -i 's|^Exec=.*|Exec=threema-desktop|' AppDir/*.desktop
           cat > AppDir/AppRun << 'EOF'
           #!/bin/bash
           export APPDIR="$(dirname "$(readlink -f "$0")")"
@@ -83,10 +87,24 @@ jobs:
         id: appimage-version
         run: |
           chmod +x Threema-Desktop-x86_64.AppImage
-          VERSION_INFO=$(./Threema-Desktop-x86_64.AppImage --no-sandbox --version 2>&1 | head -1)
-          VERSION_NUMBER=$(echo "$VERSION_INFO" | grep -oE '[0-9]+\.[0-9]+[^ ]*')
-          echo "version_number=${VERSION_NUMBER:-unknown}" >> $GITHUB_OUTPUT
+          # Discard stderr (DBus errors in headless env) and only read stdout
+          VERSION_INFO=$(./Threema-Desktop-x86_64.AppImage --no-sandbox --version 2>/dev/null | head -5)
+          echo "Raw version output: $VERSION_INFO"
+          # Match a pure version number like x.y or x.y.z
+          VERSION_NUMBER=$(echo "$VERSION_INFO" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)
+          if [ -z "$VERSION_NUMBER" ]; then
+            echo "::error::Failed to extract version from AppImage"
+            exit 1
+          fi
+          echo "version_number=$VERSION_NUMBER" >> $GITHUB_OUTPUT
           echo "AppImage version: $VERSION_NUMBER"
+
+      - name: Validate version
+        run: |
+          if ! echo "${{ steps.appimage-version.outputs.version_number }}" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+            echo "::error::Invalid version number: ${{ steps.appimage-version.outputs.version_number }}"
+            exit 1
+          fi
 
       - name: Check if update needed
         id: check-update
@@ -99,6 +117,18 @@ jobs:
             echo "skip_release=false" >> $GITHUB_OUTPUT
           fi
 
+      - name: Check if release already exists
+        id: release-exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.appimage-version.outputs.version_number }}" >/dev/null 2>&1; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "Release for tag ${{ steps.appimage-version.outputs.version_number }} already exists"
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+          fi
+
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v7
         with:
@@ -106,7 +136,7 @@ jobs:
           path: Threema-Desktop-x86_64.AppImage
 
       - name: Create release
-        if: steps.check-update.outputs.skip_release != 'true'
+        if: steps.check-update.outputs.skip_release != 'true' && steps.release-exists.outputs.exists != 'true'
         uses: softprops/action-gh-release@v3
         with:
           draft: false
