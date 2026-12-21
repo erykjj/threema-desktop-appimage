@@ -3,7 +3,7 @@ name: Flatpak→AppImage
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 12 */4 * *'  # At 12:00 UTC every 4th day
+    - cron: '0 12 */4 * *'
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -22,7 +22,21 @@ jobs:
           sudo apt-get install -y curl flatpak wget libfuse2 imagemagick
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
-      - name: Check latest release
+      - name: Get source version
+        id: source-version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh api repos/threema-ch/threema-desktop/releases/latest --jq '.tag_name')
+          VERSION="${TAG#v}"
+          if [ -z "$VERSION" ]; then
+            echo "::error::Failed to fetch source version"
+            exit 1
+          fi
+          echo "version_number=$VERSION" >> $GITHUB_OUTPUT
+          echo "Source version: $VERSION (from tag: $TAG)"
+
+      - name: Check latest release in this repo
         id: check-release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -30,11 +44,9 @@ jobs:
           LATEST_TAG=$(gh api repos/${{ github.repository }}/releases/latest --jq '.tag_name' 2>/dev/null || true)
           if [ -z "$LATEST_TAG" ]; then
             LATEST_TAG="0.0.0"
-            echo "No existing releases found, using fallback version: $LATEST_TAG"
-          else
-            echo "Found existing release tag: $LATEST_TAG"
           fi
           echo "latest_release=$LATEST_TAG" >> $GITHUB_OUTPUT
+          echo "Latest release in this repo: $LATEST_TAG"
 
       - name: Download appimagetool
         uses: actions/cache@v6
@@ -83,37 +95,14 @@ jobs:
           ./appimagetool-x86_64.AppImage AppDir
           mv Threema_Beta-x86_64.AppImage Threema-Desktop-x86_64.AppImage
 
-      - name: Get AppImage version
-        id: appimage-version
-        run: |
-          chmod +x Threema-Desktop-x86_64.AppImage
-          # Discard stderr (DBus errors in headless env) and only read stdout
-          VERSION_INFO=$(./Threema-Desktop-x86_64.AppImage --no-sandbox --version 2>/dev/null | head -5)
-          echo "Raw version output: $VERSION_INFO"
-          # Match a pure version number like x.y or x.y.z
-          VERSION_NUMBER=$(echo "$VERSION_INFO" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)
-          if [ -z "$VERSION_NUMBER" ]; then
-            echo "::error::Failed to extract version from AppImage"
-            exit 1
-          fi
-          echo "version_number=$VERSION_NUMBER" >> $GITHUB_OUTPUT
-          echo "AppImage version: $VERSION_NUMBER"
-
-      - name: Validate version
-        run: |
-          if ! echo "${{ steps.appimage-version.outputs.version_number }}" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
-            echo "::error::Invalid version number: ${{ steps.appimage-version.outputs.version_number }}"
-            exit 1
-          fi
-
       - name: Check if update needed
         id: check-update
         run: |
-          if [ "${{ steps.appimage-version.outputs.version_number }}" == "${{ steps.check-release.outputs.latest_release }}" ]; then
+          if [ "${{ steps.source-version.outputs.version_number }}" == "${{ steps.check-release.outputs.latest_release }}" ]; then
             echo "No update needed (versions match)"
             echo "skip_release=true" >> $GITHUB_OUTPUT
           else
-            echo "Update available (AppImage: ${{ steps.appimage-version.outputs.version_number }}, GitHub: ${{ steps.check-release.outputs.latest_release }})"
+            echo "Update available (source: ${{ steps.source-version.outputs.version_number }}, this repo: ${{ steps.check-release.outputs.latest_release }})"
             echo "skip_release=false" >> $GITHUB_OUTPUT
           fi
 
@@ -122,9 +111,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "${{ steps.appimage-version.outputs.version_number }}" >/dev/null 2>&1; then
+          if gh release view "${{ steps.source-version.outputs.version_number }}" >/dev/null 2>&1; then
             echo "exists=true" >> $GITHUB_OUTPUT
-            echo "Release for tag ${{ steps.appimage-version.outputs.version_number }} already exists"
           else
             echo "exists=false" >> $GITHUB_OUTPUT
           fi
@@ -142,6 +130,6 @@ jobs:
           draft: false
           files: |
             Threema-Desktop-x86_64.AppImage
-          tag_name: ${{ steps.appimage-version.outputs.version_number }}
-          name: "Threema Desktop ${{ steps.appimage-version.outputs.version_number }}"
+          tag_name: ${{ steps.source-version.outputs.version_number }}
+          name: "Threema Desktop ${{ steps.source-version.outputs.version_number }}"
           body: "Built from official [Threema Desktop Flatpak](https://threema.ch/en/download-md)"
